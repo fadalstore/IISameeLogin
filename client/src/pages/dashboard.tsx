@@ -2,6 +2,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { EditProfileModal } from '@/components/edit-profile-modal';
+import { UserSettingsModal } from '@/components/user-settings-modal';
 
 export default function Dashboard() {
   const { user, logout } = useAuth();
@@ -154,11 +155,19 @@ export default function Dashboard() {
                 </div>
               </div>
 
-              <EditProfileModal user={user}>
-                <Button className="w-full mt-6" variant="secondary" data-testid="button-edit-profile">
-                  Edit Profile
-                </Button>
-              </EditProfileModal>
+              <div className="space-y-2 mt-6">
+                <EditProfileModal user={user}>
+                  <Button className="w-full" variant="secondary" data-testid="button-edit-profile">
+                    Edit Profile
+                  </Button>
+                </EditProfileModal>
+                
+                <UserSettingsModal>
+                  <Button className="w-full" variant="outline" data-testid="button-settings">
+                    Settings
+                  </Button>
+                </UserSettingsModal>
+              </div>
             </div>
           </div>
 

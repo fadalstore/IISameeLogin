@@ -268,6 +268,98 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Get user preferences
+  app.get('/api/user/preferences', async (req, res) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+
+    try {
+      const preferences = await storage.getUserPreferences(req.session.userId);
+      
+      // If no preferences exist, create default ones
+      if (!preferences) {
+        const defaultPreferences = {
+          theme: 'system' as const,
+          language: 'en',
+          emailNotifications: true,
+          marketingEmails: false,
+          profileVisibility: 'public' as const,
+          twoFactorEnabled: false,
+          sessionTimeout: 24,
+          customSettings: {},
+        };
+        
+        const newPreferences = await storage.createUserPreferences(req.session.userId, defaultPreferences);
+        return res.json({ success: true, preferences: newPreferences });
+      }
+
+      res.json({ success: true, preferences });
+    } catch (error) {
+      console.error('Get preferences error:', error);
+      res.status(500).json({ error: 'Failed to fetch preferences' });
+    }
+  });
+
+  // Update user preferences
+  app.put('/api/user/preferences', async (req, res) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+
+    try {
+      const updatePreferencesSchema = z.object({
+        theme: z.enum(['light', 'dark', 'system']).optional(),
+        language: z.string().min(2).max(5).optional(),
+        emailNotifications: z.boolean().optional(),
+        marketingEmails: z.boolean().optional(),
+        profileVisibility: z.enum(['public', 'private']).optional(),
+        twoFactorEnabled: z.boolean().optional(),
+        sessionTimeout: z.number().min(1).max(168).optional(), // 1 hour to 1 week
+        customSettings: z.record(z.any()).optional(),
+      });
+
+      const validation = updatePreferencesSchema.safeParse(req.body);
+      if (!validation.success) {
+        return res.status(400).json({
+          error: 'Validation failed',
+          details: validation.error.errors.map(err => ({
+            field: err.path.join('.'),
+            message: err.message
+          }))
+        });
+      }
+
+      // Check if preferences exist, create if not
+      let preferences = await storage.getUserPreferences(req.session.userId);
+      if (!preferences) {
+        const defaultPreferences = {
+          theme: 'system' as const,
+          language: 'en',
+          emailNotifications: true,
+          marketingEmails: false,
+          profileVisibility: 'public' as const,
+          twoFactorEnabled: false,
+          sessionTimeout: 24,
+          customSettings: {},
+          ...validation.data,
+        };
+        preferences = await storage.createUserPreferences(req.session.userId, defaultPreferences);
+      } else {
+        preferences = await storage.updateUserPreferences(req.session.userId, validation.data);
+      }
+
+      if (!preferences) {
+        return res.status(500).json({ error: 'Failed to update preferences' });
+      }
+
+      res.json({ success: true, preferences });
+    } catch (error) {
+      console.error('Update preferences error:', error);
+      res.status(500).json({ error: 'Failed to update preferences' });
+    }
+  });
+
   // Logout
   app.post('/api/auth/logout', (req, res) => {
     req.session.destroy((err) => {
