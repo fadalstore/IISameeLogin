@@ -130,13 +130,25 @@ export default function Dashboard() {
                 <div className="flex justify-between items-center py-2 border-b border-border">
                   <span className="text-muted-foreground">Last Login</span>
                   <span className="text-foreground" data-testid="text-last-login">
-                    Just now
+                    {user.lastLogin 
+                      ? new Date(user.lastLogin).toLocaleDateString('en-US', { 
+                          month: 'short', 
+                          day: 'numeric',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })
+                      : 'Just now'
+                    }
                   </span>
                 </div>
                 <div className="flex justify-between items-center py-2">
                   <span className="text-muted-foreground">Member Since</span>
                   <span className="text-foreground" data-testid="text-member-since">
-                    {new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+                    {user.createdAt 
+                      ? new Date(user.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+                      : new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+                    }
                   </span>
                 </div>
               </div>
@@ -163,7 +175,7 @@ export default function Dashboard() {
                 </div>
                 <div className="text-center p-4 bg-accent rounded-lg">
                   <div className="text-2xl font-bold text-accent-foreground" data-testid="stat-logins">
-                    1
+                    {user.loginCount || 1}
                   </div>
                   <div className="text-sm text-muted-foreground">Total Logins</div>
                 </div>

@@ -114,10 +114,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           lastLogin: new Date(),
         });
       } else {
-        // Update last login and profile picture
+        // Update last login, profile picture, and increment login count
         user = await storage.updateUser(user.id, {
           lastLogin: new Date(),
           profilePicture: validatedUser.picture?.data?.url,
+          loginCount: (user.loginCount || 0) + 1,
         });
       }
 
@@ -186,9 +187,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get current user
-  app.get('/api/auth/me', (req, res) => {
-    if (req.session.userId && req.session.user) {
-      res.json({ user: req.session.user });
+  app.get('/api/auth/me', async (req, res) => {
+    if (req.session.userId) {
+      try {
+        // Fetch fresh user data from database to include all fields
+        const user = await storage.getUser(req.session.userId);
+        if (user) {
+          res.json({ 
+            user: {
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              profilePicture: user.profilePicture,
+              firstName: user.firstName,
+              lastName: user.lastName,
+              lastLogin: user.lastLogin,
+              createdAt: user.createdAt,
+              loginCount: user.loginCount,
+            }
+          });
+        } else {
+          res.status(401).json({ error: 'User not found' });
+        }
+      } catch (error) {
+        console.error('Error fetching user data:', error);
+        res.status(500).json({ error: 'Internal server error' });
+      }
     } else {
       res.status(401).json({ error: 'Not authenticated' });
     }

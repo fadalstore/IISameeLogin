@@ -9,6 +9,9 @@ interface User {
   profilePicture?: string;
   firstName?: string;
   lastName?: string;
+  lastLogin?: Date;
+  createdAt?: Date;
+  loginCount?: number;
 }
 
 interface AuthContextType {
