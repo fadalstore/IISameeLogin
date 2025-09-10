@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { EditProfileModal } from '@/components/edit-profile-modal';
 import { UserSettingsModal } from '@/components/user-settings-modal';
+import { UserActivityModal } from '@/components/user-activity-modal';
 
 export default function Dashboard() {
   const { user, logout } = useAuth();
@@ -167,6 +168,12 @@ export default function Dashboard() {
                     Settings
                   </Button>
                 </UserSettingsModal>
+                
+                <UserActivityModal>
+                  <Button className="w-full" variant="outline" data-testid="button-activity">
+                    Activity Log
+                  </Button>
+                </UserActivityModal>
               </div>
             </div>
           </div>

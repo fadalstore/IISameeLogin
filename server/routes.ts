@@ -127,9 +127,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Regenerate session ID to prevent session fixation attacks
-      req.session.regenerate((err) => {
+      req.session.regenerate(async (err) => {
         if (err) {
           console.error('Session regeneration failed:', err);
+          
+          // Log failed login attempt
+          try {
+            await storage.createActivityLog({
+              userId: user?.id,
+              action: 'login_failed',
+              resource: 'auth',
+              details: { reason: 'session_regeneration_failed', provider: 'facebook' },
+              ipAddress: req.ip || req.connection.remoteAddress,
+              userAgent: req.headers['user-agent'],
+              success: false,
+            });
+          } catch (logError) {
+            console.error('Failed to log activity:', logError);
+          }
+          
           return res.status(500).json({ error: 'Authentication failed' });
         }
 
@@ -143,6 +159,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
           firstName: user.firstName || undefined,
           lastName: user.lastName || undefined,
         };
+
+        try {
+          // Create session record
+          await storage.createSession({
+            sessionId: req.sessionID,
+            userId: user.id,
+            ipAddress: req.ip || req.connection.remoteAddress,
+            userAgent: req.headers['user-agent'],
+            loginMethod: 'facebook',
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours from now
+          });
+
+          // Log successful login activity
+          await storage.createActivityLog({
+            userId: user.id,
+            sessionId: req.sessionID,
+            action: 'login',
+            resource: 'auth',
+            details: { provider: 'facebook', isNewUser: !user.loginCount || user.loginCount === 1 },
+            ipAddress: req.ip || req.connection.remoteAddress,
+            userAgent: req.headers['user-agent'],
+            success: true,
+          });
+        } catch (logError) {
+          console.error('Failed to log session/activity:', logError);
+          // Don't fail the login if logging fails
+        }
 
         res.json({ 
           success: true, 
@@ -353,6 +396,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(500).json({ error: 'Failed to update preferences' });
       }
 
+      // Log the settings change activity
+      await storage.createActivityLog({
+        userId: req.session.userId,
+        sessionId: req.sessionID,
+        action: 'settings_change',
+        resource: 'preferences',
+        details: { changes: Object.keys(validation.data) },
+        ipAddress: req.ip || req.connection.remoteAddress,
+        userAgent: req.headers['user-agent'],
+        success: true,
+      });
+
       res.json({ success: true, preferences });
     } catch (error) {
       console.error('Update preferences error:', error);
@@ -360,8 +415,103 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Get user activity logs
+  app.get('/api/user/activity', async (req, res) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+
+    try {
+      const limit = parseInt(req.query.limit as string) || 50;
+      const activities = await storage.getUserActivityLogs(req.session.userId, Math.min(limit, 100));
+      
+      res.json({ success: true, activities });
+    } catch (error) {
+      console.error('Get activity logs error:', error);
+      res.status(500).json({ error: 'Failed to fetch activity logs' });
+    }
+  });
+
+  // Get user sessions
+  app.get('/api/user/sessions', async (req, res) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+
+    try {
+      const limit = parseInt(req.query.limit as string) || 20;
+      const sessions = await storage.getUserSessions(req.session.userId, Math.min(limit, 50));
+      
+      res.json({ success: true, sessions });
+    } catch (error) {
+      console.error('Get sessions error:', error);
+      res.status(500).json({ error: 'Failed to fetch sessions' });
+    }
+  });
+
+  // End a specific session
+  app.post('/api/user/sessions/:sessionId/end', async (req, res) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+
+    try {
+      const { sessionId } = req.params;
+      
+      // Verify the session belongs to the user
+      const session = await storage.getActiveSession(sessionId);
+      if (!session || session.userId !== req.session.userId) {
+        return res.status(404).json({ error: 'Session not found' });
+      }
+
+      const endedSession = await storage.endSession(sessionId);
+      
+      // Log the session end activity
+      await storage.createActivityLog({
+        userId: req.session.userId,
+        sessionId: req.sessionID,
+        action: 'session_end',
+        resource: 'session',
+        details: { endedSessionId: sessionId },
+        ipAddress: req.ip || req.connection.remoteAddress,
+        userAgent: req.headers['user-agent'],
+        success: true,
+      });
+
+      res.json({ success: true, session: endedSession });
+    } catch (error) {
+      console.error('End session error:', error);
+      res.status(500).json({ error: 'Failed to end session' });
+    }
+  });
+
   // Logout
-  app.post('/api/auth/logout', (req, res) => {
+  app.post('/api/auth/logout', async (req, res) => {
+    const userId = req.session.userId;
+    const sessionId = req.sessionID;
+    
+    try {
+      // End the session in database if user is logged in
+      if (userId && sessionId) {
+        await storage.endSession(sessionId);
+        
+        // Log logout activity
+        await storage.createActivityLog({
+          userId,
+          sessionId,
+          action: 'logout',
+          resource: 'auth',
+          details: { method: 'manual' },
+          ipAddress: req.ip || req.connection.remoteAddress,
+          userAgent: req.headers['user-agent'],
+          success: true,
+        });
+      }
+    } catch (logError) {
+      console.error('Failed to log logout activity:', logError);
+      // Don't fail the logout if logging fails
+    }
+    
     req.session.destroy((err) => {
       if (err) {
         return res.status(500).json({ error: 'Logout failed' });

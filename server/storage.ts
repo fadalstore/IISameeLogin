@@ -1,6 +1,19 @@
-import { users, userPreferences, type User, type InsertUser, type UserPreferences, type InsertUserPreferences } from "@shared/schema";
+import { 
+  users, 
+  userPreferences, 
+  userActivityLogs, 
+  userSessions,
+  type User, 
+  type InsertUser, 
+  type UserPreferences, 
+  type InsertUserPreferences,
+  type ActivityLog,
+  type InsertActivityLog,
+  type UserSession,
+  type InsertSession
+} from "@shared/schema";
 import { db } from "./db";
-import { eq } from "drizzle-orm";
+import { eq, desc, and } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -10,6 +23,17 @@ export interface IStorage {
   getUserPreferences(userId: string): Promise<UserPreferences | undefined>;
   createUserPreferences(userId: string, preferences: InsertUserPreferences): Promise<UserPreferences>;
   updateUserPreferences(userId: string, updates: Partial<InsertUserPreferences>): Promise<UserPreferences | undefined>;
+  
+  // Activity logging methods
+  createActivityLog(activityLog: InsertActivityLog): Promise<ActivityLog>;
+  getUserActivityLogs(userId: string, limit?: number): Promise<ActivityLog[]>;
+  
+  // Session management methods
+  createSession(session: InsertSession): Promise<UserSession>;
+  getActiveSession(sessionId: string): Promise<UserSession | undefined>;
+  getUserSessions(userId: string, limit?: number): Promise<UserSession[]>;
+  updateSessionActivity(sessionId: string): Promise<UserSession | undefined>;
+  endSession(sessionId: string): Promise<UserSession | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -76,6 +100,81 @@ export class DatabaseStorage implements IStorage {
       .where(eq(userPreferences.userId, userId))
       .returning();
     return preferences || undefined;
+  }
+
+  // Activity logging methods
+  async createActivityLog(insertActivityLog: InsertActivityLog): Promise<ActivityLog> {
+    const [activityLog] = await db
+      .insert(userActivityLogs)
+      .values(insertActivityLog)
+      .returning();
+    return activityLog;
+  }
+
+  async getUserActivityLogs(userId: string, limit: number = 50): Promise<ActivityLog[]> {
+    const logs = await db
+      .select()
+      .from(userActivityLogs)
+      .where(eq(userActivityLogs.userId, userId))
+      .orderBy(desc(userActivityLogs.createdAt))
+      .limit(limit);
+    return logs;
+  }
+
+  // Session management methods
+  async createSession(insertSession: InsertSession): Promise<UserSession> {
+    const [session] = await db
+      .insert(userSessions)
+      .values({
+        ...insertSession,
+        lastActivity: new Date(),
+      })
+      .returning();
+    return session;
+  }
+
+  async getActiveSession(sessionId: string): Promise<UserSession | undefined> {
+    const [session] = await db
+      .select()
+      .from(userSessions)
+      .where(and(
+        eq(userSessions.sessionId, sessionId),
+        eq(userSessions.isActive, true)
+      ));
+    return session || undefined;
+  }
+
+  async getUserSessions(userId: string, limit: number = 20): Promise<UserSession[]> {
+    const sessions = await db
+      .select()
+      .from(userSessions)
+      .where(eq(userSessions.userId, userId))
+      .orderBy(desc(userSessions.lastActivity))
+      .limit(limit);
+    return sessions;
+  }
+
+  async updateSessionActivity(sessionId: string): Promise<UserSession | undefined> {
+    const [session] = await db
+      .update(userSessions)
+      .set({
+        lastActivity: new Date(),
+      })
+      .where(eq(userSessions.sessionId, sessionId))
+      .returning();
+    return session || undefined;
+  }
+
+  async endSession(sessionId: string): Promise<UserSession | undefined> {
+    const [session] = await db
+      .update(userSessions)
+      .set({
+        isActive: false,
+        endedAt: new Date(),
+      })
+      .where(eq(userSessions.sessionId, sessionId))
+      .returning();
+    return session || undefined;
   }
 }
 
