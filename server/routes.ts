@@ -218,6 +218,56 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Update user profile
+  app.put('/api/user/profile', async (req, res) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+
+    try {
+      const updateProfileSchema = z.object({
+        name: z.string().min(1, 'Name is required').max(100, 'Name is too long'),
+        firstName: z.string().max(50, 'First name is too long').optional(),
+        lastName: z.string().max(50, 'Last name is too long').optional(),
+        email: z.string().email('Invalid email address'),
+      });
+
+      const validation = updateProfileSchema.safeParse(req.body);
+      if (!validation.success) {
+        return res.status(400).json({
+          error: 'Validation failed',
+          details: validation.error.errors.map(err => ({
+            field: err.path.join('.'),
+            message: err.message
+          }))
+        });
+      }
+
+      const updatedUser = await storage.updateUser(req.session.userId, validation.data);
+      if (!updatedUser) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      res.json({ 
+        success: true, 
+        user: {
+          id: updatedUser.id,
+          name: updatedUser.name,
+          email: updatedUser.email,
+          profilePicture: updatedUser.profilePicture,
+          firstName: updatedUser.firstName,
+          lastName: updatedUser.lastName,
+          lastLogin: updatedUser.lastLogin,
+          createdAt: updatedUser.createdAt,
+          loginCount: updatedUser.loginCount,
+        }
+      });
+    } catch (error) {
+      console.error('Profile update error:', error);
+      res.status(500).json({ error: 'Failed to update profile' });
+    }
+  });
+
   // Logout
   app.post('/api/auth/logout', (req, res) => {
     req.session.destroy((err) => {
