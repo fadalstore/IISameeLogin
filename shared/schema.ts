@@ -5,7 +5,9 @@ import { z } from "zod";
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  facebookId: text("facebook_id").notNull().unique(),
+  facebookId: text("facebook_id").unique(),
+  googleId: text("google_id").unique(),
+  githubId: text("github_id").unique(),
   email: text("email").notNull(),
   name: text("name").notNull(),
   firstName: text("first_name"),
@@ -72,7 +74,7 @@ export const userSessions = pgTable("user_sessions", {
   userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   ipAddress: varchar("ip_address"),
   userAgent: text("user_agent"),
-  loginMethod: varchar("login_method").default("facebook").notNull(), // "facebook", "google", "github", "email"
+  loginMethod: varchar("login_method").notNull(), // "facebook", "google", "github", "email"
   isActive: boolean("is_active").default(true).notNull(),
   lastActivity: timestamp("last_activity").defaultNow().notNull(),
   expiresAt: timestamp("expires_at"),

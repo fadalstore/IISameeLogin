@@ -18,6 +18,7 @@ interface AuthContextType {
   user: User | null;
   isLoading: boolean;
   login: (accessToken: string) => Promise<void>;
+  loginWithGoogle: (credential: string) => Promise<void>;
   logout: () => Promise<void>;
   isAuthenticated: boolean;
 }
@@ -36,6 +37,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginMutation = useMutation({
     mutationFn: async (accessToken: string) => {
       const response = await apiRequest('POST', '/api/auth/facebook', { accessToken });
+      return response.json();
+    },
+    onSuccess: (data) => {
+      setUser(data.user);
+      queryClient.invalidateQueries({ queryKey: ['/api/auth/me'] });
+    },
+  });
+
+  const googleLoginMutation = useMutation({
+    mutationFn: async (credential: string) => {
+      const response = await apiRequest('POST', '/api/auth/google', { credential });
       return response.json();
     },
     onSuccess: (data) => {
@@ -65,6 +77,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await loginMutation.mutateAsync(accessToken);
   };
 
+  const loginWithGoogle = async (credential: string) => {
+    await googleLoginMutation.mutateAsync(credential);
+  };
+
   const logout = async () => {
     await logoutMutation.mutateAsync();
   };
@@ -75,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         isLoading,
         login,
+        loginWithGoogle,
         logout,
         isAuthenticated: !!user,
       }}

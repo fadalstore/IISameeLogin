@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import session from "express-session";
 import { z } from "zod";
+import { OAuth2Client } from "google-auth-library";
 
 declare module "express-session" {
   interface SessionData {
@@ -35,6 +36,20 @@ const FacebookUserSchema = z.object({
       url: z.string().url()
     })
   }).optional()
+});
+
+// Google OAuth validation schemas
+const GoogleAuthRequestSchema = z.object({
+  credential: z.string().min(1, "JWT credential is required").trim(),
+});
+
+const GoogleJWTPayloadSchema = z.object({
+  sub: z.string(), // Google user ID
+  email: z.string().email(),
+  name: z.string(),
+  given_name: z.string().optional(),
+  family_name: z.string().optional(),
+  picture: z.string().url().optional(),
 });
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -218,6 +233,224 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(503).json({ 
           error: 'External service unavailable',
           details: 'Unable to connect to Facebook services. Please try again later.'
+        });
+      }
+      
+      // Generic server error
+      res.status(500).json({ 
+        error: 'Internal server error',
+        details: 'An unexpected error occurred during authentication. Please try again.'
+      });
+    }
+  });
+
+  // Google OAuth callback
+  app.post('/api/auth/google', async (req, res) => {
+    try {
+      // Validate request body
+      const validationResult = GoogleAuthRequestSchema.safeParse(req.body);
+      if (!validationResult.success) {
+        return res.status(400).json({ 
+          error: 'Invalid request format',
+          details: validationResult.error.errors.map(err => ({
+            field: err.path.join('.'),
+            message: err.message
+          }))
+        });
+      }
+
+      const { credential } = validationResult.data;
+
+      // Verify Google JWT token with proper security
+      const clientId = process.env.VITE_GOOGLE_CLIENT_ID;
+      if (!clientId) {
+        return res.status(500).json({
+          error: 'Configuration error',
+          details: 'Google Client ID not configured'
+        });
+      }
+
+      const client = new OAuth2Client(clientId);
+      let ticket;
+      
+      try {
+        ticket = await client.verifyIdToken({
+          idToken: credential,
+          audience: clientId,
+        });
+      } catch (error) {
+        console.error('Google token verification failed:', error);
+        return res.status(401).json({
+          error: 'Invalid Google token',
+          details: 'The provided Google credential is invalid or expired'
+        });
+      }
+
+      const payload = ticket.getPayload();
+      if (!payload) {
+        return res.status(400).json({ 
+          error: 'Invalid token payload',
+          details: 'Could not extract user data from Google token'
+        });
+      }
+
+      // Check email verification
+      if (!payload.email_verified) {
+        return res.status(400).json({
+          error: 'Email not verified',
+          details: 'Please verify your email address with Google first'
+        });
+      }
+
+      // Validate Google payload
+      const userValidationResult = GoogleJWTPayloadSchema.safeParse(payload);
+      if (!userValidationResult.success) {
+        console.error('Google JWT payload validation failed:', userValidationResult.error);
+        return res.status(422).json({ 
+          error: 'Invalid user data from Google',
+          details: 'The user data received from Google is incomplete or invalid'
+        });
+      }
+
+      const validatedUser = userValidationResult.data;
+
+      // Account linking: Check if user exists by Google ID first, then by email
+      let user = await storage.getUserByGoogleId(validatedUser.sub);
+      
+      if (!user) {
+        // Check for existing account with same email (for account linking)
+        const existingUser = await storage.getUserByEmail(validatedUser.email);
+        if (existingUser && !existingUser.googleId) {
+          // Link Google account to existing user
+          user = await storage.updateUser(existingUser.id, {
+            googleId: validatedUser.sub,
+            profilePicture: validatedUser.picture || existingUser.profilePicture,
+            lastLogin: new Date(),
+            loginCount: (existingUser.loginCount || 0) + 1,
+          });
+        } else if (!existingUser) {
+          // Create new user
+          user = await storage.createUser({
+            googleId: validatedUser.sub,
+            email: validatedUser.email,
+            name: validatedUser.name,
+            firstName: validatedUser.given_name,
+            lastName: validatedUser.family_name,
+            profilePicture: validatedUser.picture,
+            lastLogin: new Date(),
+          });
+        } else {
+          // User exists with Google ID already - this shouldn't happen
+          return res.status(409).json({
+            error: 'Account conflict',
+            details: 'An account with this email already has a Google login linked'
+          });
+        }
+      } else {
+        // Update existing Google user
+        user = await storage.updateUser(user.id, {
+          lastLogin: new Date(),
+          profilePicture: validatedUser.picture,
+          loginCount: (user.loginCount || 0) + 1,
+        });
+      }
+
+      if (!user) {
+        return res.status(500).json({ error: 'Failed to create or update user' });
+      }
+
+      // Regenerate session ID to prevent session fixation attacks
+      req.session.regenerate(async (err) => {
+        if (err) {
+          console.error('Session regeneration failed:', err);
+          
+          // Log failed login attempt
+          try {
+            await storage.createActivityLog({
+              userId: user?.id,
+              action: 'login_failed',
+              resource: 'auth',
+              details: { reason: 'session_regeneration_failed', provider: 'google' },
+              ipAddress: req.ip || req.connection.remoteAddress,
+              userAgent: req.headers['user-agent'],
+              success: false,
+            });
+          } catch (logError) {
+            console.error('Failed to log activity:', logError);
+          }
+          
+          return res.status(500).json({ error: 'Authentication failed' });
+        }
+
+        // Store user session
+        req.session.userId = user.id;
+        req.session.user = {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          profilePicture: user.profilePicture || undefined,
+          firstName: user.firstName || undefined,
+          lastName: user.lastName || undefined,
+        };
+
+        try {
+          // Create session record
+          await storage.createSession({
+            sessionId: req.sessionID,
+            userId: user.id,
+            ipAddress: req.ip || req.connection.remoteAddress,
+            userAgent: req.headers['user-agent'],
+            loginMethod: 'google',
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours from now
+          });
+
+          // Log successful login activity
+          await storage.createActivityLog({
+            userId: user.id,
+            sessionId: req.sessionID,
+            action: 'login',
+            resource: 'auth',
+            details: { provider: 'google', isNewUser: !user.loginCount || user.loginCount === 1 },
+            ipAddress: req.ip || req.connection.remoteAddress,
+            userAgent: req.headers['user-agent'],
+            success: true,
+          });
+        } catch (logError) {
+          console.error('Failed to log session/activity:', logError);
+          // Don't fail the login if logging fails
+        }
+
+        res.json({ 
+          success: true, 
+          user: {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            profilePicture: user.profilePicture,
+            firstName: user.firstName,
+            lastName: user.lastName,
+          }
+        });
+      });
+
+    } catch (error) {
+      console.error('Google auth error:', error);
+      
+      // Handle different types of errors with specific messages
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ 
+          error: 'Validation failed',
+          details: error.errors.map(err => ({
+            field: err.path.join('.'),
+            message: err.message
+          }))
+        });
+      }
+      
+      if (error instanceof SyntaxError && error.message.includes('JSON')) {
+        return res.status(400).json({ 
+          error: 'Invalid JWT token',
+          details: 'The provided JWT token could not be decoded'
         });
       }
       

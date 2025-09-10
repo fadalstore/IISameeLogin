@@ -1,4 +1,5 @@
 import { FacebookLoginButton } from '@/components/facebook-login';
+import { GoogleLoginButton } from '@/components/google-login';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -45,7 +46,7 @@ export default function LandingPage() {
               </span>
             </h1>
             <p className="text-lg text-muted-foreground mb-8 max-w-2xl">
-              Experience seamless authentication with Facebook OAuth integration. Secure, fast, and user-friendly access to your personal dashboard.
+              Experience seamless authentication with multiple OAuth providers. Secure, fast, and user-friendly access to your personal dashboard.
             </p>
             
             {/* Feature highlights */}
@@ -85,14 +86,17 @@ export default function LandingPage() {
             <div className="bg-card border border-border rounded-xl shadow-lg p-8 w-full max-w-md">
               <div className="text-center mb-8">
                 <div className="w-16 h-16 bg-primary rounded-full flex items-center justify-center mx-auto mb-4">
-                  <i className="fab fa-facebook-f text-primary-foreground text-2xl"></i>
+                  <i className="fas fa-shield-alt text-primary-foreground text-2xl"></i>
                 </div>
                 <h2 className="text-2xl font-semibold text-foreground mb-2">Welcome Back</h2>
-                <p className="text-muted-foreground">Continue with your Facebook account</p>
+                <p className="text-muted-foreground">Continue with your social account</p>
               </div>
 
-              {/* Facebook Login Button */}
-              <FacebookLoginButton />
+              {/* Social Login Buttons */}
+              <div className="space-y-3">
+                <FacebookLoginButton />
+                <GoogleLoginButton />
+              </div>
 
               {/* Divider */}
               <div className="relative mb-6 mt-6">
