@@ -53,6 +53,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       secure: process.env.NODE_ENV === 'production',
       httpOnly: true,
       maxAge: 24 * 60 * 60 * 1000, // 24 hours
+      sameSite: 'strict', // CSRF protection
     },
   }));
 
@@ -124,28 +125,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(500).json({ error: 'Failed to create or update user' });
       }
 
-      // Store user session
-      req.session.userId = user.id;
-      req.session.user = {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        profilePicture: user.profilePicture || undefined,
-        firstName: user.firstName || undefined,
-        lastName: user.lastName || undefined,
-      };
+      // Regenerate session ID to prevent session fixation attacks
+      req.session.regenerate((err) => {
+        if (err) {
+          console.error('Session regeneration failed:', err);
+          return res.status(500).json({ error: 'Authentication failed' });
+        }
 
-      res.json({ 
-        success: true, 
-        user: {
+        // Store user session
+        req.session.userId = user.id;
+        req.session.user = {
           id: user.id,
           name: user.name,
           email: user.email,
-          profilePicture: user.profilePicture,
-          firstName: user.firstName,
-          lastName: user.lastName,
-        }
+          profilePicture: user.profilePicture || undefined,
+          firstName: user.firstName || undefined,
+          lastName: user.lastName || undefined,
+        };
+
+        res.json({ 
+          success: true, 
+          user: {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            profilePicture: user.profilePicture,
+            firstName: user.firstName,
+            lastName: user.lastName,
+          }
+        });
       });
+
     } catch (error) {
       console.error('Facebook auth error:', error);
       
